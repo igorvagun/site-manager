@@ -2575,7 +2575,7 @@ tbody tr:hover {
   .window {
     padding: 10px 12px 50px;
   }
-  .user-name {
+  .status-bar .user-name {
     display: none;
   }
   .window-title {
@@ -4910,4 +4910,173 @@ small.block {
 /* A dialog never grows wider than the screen, whatever is inside it. */
 .overlay {
   grid-template-columns: minmax(0, 1fr);
+}
+
+/* ───────── Site ergonomics: gloves, sunlight, small phones ───────── */
+/* Numbers that explain a card wrap instead of being cut off with "…". */
+.stat-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Settings: a long label keeps its switch on the same line. */
+.switch-row {
+  flex-wrap: nowrap;
+}
+.switch-row > span {
+  flex: 1;
+  min-width: 0;
+}
+.switch-row input {
+  flex: none;
+}
+.setting .user-name small {
+  flex-basis: auto;
+}
+.status-brand {
+  white-space: nowrap;
+}
+/* Counters keep their own direction ("9+", not "+9", in Hebrew). */
+.notif-count,
+.seg-count,
+.app-badge {
+  unicode-bidi: isolate;
+  direction: ltr;
+}
+/* Phone language switch: the short code, the full list on tap. */
+.lang-code {
+  display: none;
+}
+@media (max-width: 520px) {
+  .lang-pick {
+    position: relative;
+    gap: 4px;
+  }
+  .lang-pick .lang-code {
+    display: inline;
+    font-weight: 700;
+    font-size: 13px;
+  }
+  .lang-pick select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    opacity: 0;
+  }
+  .lang-pick:focus-within {
+    outline: 2.5px solid var(--blue-f);
+    outline-offset: 1px;
+  }
+  .app-label {
+    font-size: 12.5px;
+  }
+}
+@media (max-width: 380px) {
+  .status-brand .brand-name {
+    display: none;
+  }
+}
+
+/* Touch screens: every control at least 44 px tall (Apple / WCAG 2.5.5), so it works with gloves. */
+@media (pointer: coarse) {
+  .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .pill,
+  .lang-pick {
+    min-height: 44px;
+  }
+  .btn {
+    min-height: 44px;
+  }
+  .btn.small {
+    min-height: 40px;
+    padding: 8px 14px;
+    font-size: 13.5px;
+  }
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+  select,
+  .search {
+    min-height: 44px;
+    font-size: 16px; /* also stops the phone from zooming into the field */
+  }
+  .search input {
+    min-height: 0;
+  }
+  .lang-pick select {
+    min-height: 0;
+    font-size: 13px;
+  }
+  .segmented button {
+    min-height: 40px;
+    padding-inline: 14px;
+  }
+  .att {
+    min-height: 40px;
+    padding: 8px 14px;
+    font-size: 13.5px;
+  }
+  .att-row {
+    gap: 8px;
+  }
+  .reorder .icon-btn {
+    width: 40px;
+    height: 36px;
+  }
+  .status-select {
+    min-height: 36px;
+  }
+  .hours-cell {
+    min-width: 40px;
+    min-height: 36px;
+  }
+  .check {
+    width: 32px;
+    height: 32px;
+    position: relative;
+  }
+  .check::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
+  }
+  .task-title,
+  .issue-title,
+  .portfolio-row {
+    min-height: 36px;
+    text-align: start;
+  }
+  a[href^='tel:'],
+  a[href^='mailto:'] {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+  }
+  input[type='range'] {
+    height: 8px;
+  }
+  input[type='range']::-webkit-slider-thumb {
+    width: 28px;
+    height: 28px;
+  }
+  input[type='range']::-moz-range-thumb {
+    width: 28px;
+    height: 28px;
+  }
+  button.badge {
+    min-height: 36px;
+    padding-inline: 12px;
+  }
+  .link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+  }
+  .alerts button {
+    min-height: 40px;
+  }
+  .accent-swatch {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
