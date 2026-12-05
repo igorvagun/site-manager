@@ -79,6 +79,7 @@ and opened offline.
 
 ```bash
 npm test          # calculations: payroll, lost days, forecast, subcontracts, roles
+tests/db/run.sh   # database access rules (needs DATABASE_URL of an EMPTY test database)
 npm run test:e2e  # every screen in Russian and Hebrew, desktop and phone: accessibility (axe, WCAG 2 AA),
                   # text direction, no sideways scrolling; and that only the manager sees money
 ```
@@ -93,8 +94,11 @@ The end-to-end tests build the app and run it in local mode. The first time, run
 3. Create a Supabase Auth user for each row in the `users` table (same email).
 4. Restart the app; Settings → "Load demo data" adds sample content.
 
-Read the security note at the top of `supabase/schema.sql` first: its policies are open to anyone with the
-anon key and must be tightened before real data goes in.
+Access rules live in the database (row level security), not only in the app: nothing is readable with the anon
+key alone; foremen and workers see only the projects they are on; budget, expenses, change orders, client
+statements and subcontracts are manager-only; workers write only what they do on site. The header of
+`supabase/schema.sql` lists the rules and one known gap (rate and cost columns inside shared tables).
+`tests/db/run.sh` checks them against an empty PostgreSQL database; CI runs it on every pull request.
 
 ## AI features (optional)
 
