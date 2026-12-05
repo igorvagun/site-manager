@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useI18n, LANGS, LANG_NAMES } from './lib/i18n';
-import { initStore, useStore, useUser, setProject, logout } from './lib/store';
+import { initStore, useStore, useUser, setProject, logout, syncNow } from './lib/store';
 import { PROJECT_APPS, HOME_APPS } from './lib/apps';
 import { Icon, Toasts, IconButton } from './components/ui';
 import Login from './views/Login';
@@ -51,7 +51,7 @@ export function useTheme() {
 
 export default function App() {
   const { t, lang, setLang } = useI18n();
-  const { loading, data, projectId } = useStore();
+  const { loading, data, projectId, mode, online, pending } = useStore();
   const user = useUser();
   const [route, setRoute] = useState(readRoute);
   const [theme, setTheme, isDark] = useTheme();
@@ -116,6 +116,17 @@ export default function App() {
 
   const controls = (
     <div className="pill-group">
+      {mode === 'cloud' && (!online || pending > 0) && (
+        <button className={`pill sync-pill ${online ? '' : 'off'}`} role="status" onClick={() => syncNow()} title={t('sync_now')}>
+          <Icon name="cloud" size={16} />
+          <span className="sync-long">{pending > 0 ? t('sync_pending').replace('{n}', pending) : t('sync_offline')}</span>
+          {pending > 0 && (
+            <span className="sync-short" aria-hidden="true">
+              {pending}
+            </span>
+          )}
+        </button>
+      )}
       {user && <IconButton icon="search" label={`${t('search_everything')} (Ctrl+K)`} onClick={() => setSearching(true)} />}
       <label className="pill lang-pick">
         <Icon name="globe" size={16} />
@@ -174,6 +185,7 @@ export default function App() {
         apps={apps}
         controls={controls}
         onLogout={() => {
+          if (pending > 0 && !confirm(t('unsent_logout').replace('{n}', pending))) return;
           logout();
           nav('');
         }}

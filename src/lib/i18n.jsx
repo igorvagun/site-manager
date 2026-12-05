@@ -60,6 +60,12 @@ const D = {
   save_failed: ['השמירה נכשלה — השינוי בוטל', 'Save failed — change reverted'],
   storage_full: ['אחסון הדפדפן מלא — נסו להסיר תמונות', 'Browser storage is full — try removing photos'],
   cloud_unavailable: ['אין חיבור ל-Supabase — עובדים במצב מקומי', 'Supabase unreachable — working in local mode'],
+  offline_cached: ['אין חיבור — מוצגים הנתונים האחרונים; השינויים יישלחו כשהחיבור יחזור', 'No connection — showing the latest data; changes will be sent when the connection is back'],
+  sync_failed: ['השרת דחה שינוי שנשמר בלי חיבור', 'The server refused a change saved while offline'],
+  sync_pending: ['{n} שינויים ממתינים לשליחה', '{n} changes waiting to be sent'],
+  sync_offline: ['אין חיבור', 'Offline'],
+  sync_now: ['שלח עכשיו', 'Send now'],
+  unsent_logout: ['{n} שינויים עוד לא נשלחו ויימחקו ביציאה. לצאת בכל זאת?', '{n} changes have not been sent yet and will be lost if you sign out. Sign out anyway?'],
   cloud_missing_tables: ['טבלאות חסרות ב-Supabase (הריצו את schema.sql)', 'Tables missing in Supabase (run schema.sql)'],
 
   // statuses

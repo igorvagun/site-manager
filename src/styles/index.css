@@ -341,6 +341,30 @@ small {
 .pill:hover {
   background: var(--fill);
 }
+/* Cloud mode: changes waiting for the connection. */
+.sync-pill {
+  background: var(--fill);
+}
+.sync-pill.off {
+  color: var(--red);
+}
+.sync-short {
+  display: none;
+}
+/* Phone: the icon and the number; the full sentence stays for screen readers. */
+@media (max-width: 520px) {
+  .sync-pill:has(.sync-short) .sync-long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .sync-short {
+    display: inline;
+  }
+}
 .pill.back {
   padding-inline-start: 6px;
   color: var(--blue);
