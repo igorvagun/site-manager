@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { supabase } from './supabase';
 import { buildSeed } from './seed';
 import { uid, setWorkCalendar } from './utils';
+import { createOutbox, isNetworkError } from './outbox';
 
 // Collections shared by the whole account vs. rows that belong to one project.
 export const GLOBAL = ['users', 'positions', 'projects', 'templates', 'checklists'];
@@ -36,6 +37,8 @@ export const COLLECTIONS = [...GLOBAL, ...SCOPED];
 
 const LS_KEY = 'site-manager:data:v2';
 const SESSION_KEY = 'site-manager:session';
+// Last cloud data this browser saw, so the app opens with it when there is no connection.
+const CLOUD_CACHE_KEY = 'site-manager:cloud-cache:v1';
 const readSession = () => {
   try {
     return localStorage.getItem(SESSION_KEY);
@@ -53,6 +56,8 @@ let state = {
   toasts: [],
   projectId: null,
   userId: readSession(),
+  online: typeof navigator === 'undefined' ? true : navigator.onLine,
+  pending: 0, // changes waiting to be sent (cloud mode)
 };
 const listeners = new Set();
 
@@ -62,12 +67,86 @@ function set(patch) {
 }
 
 function persist() {
-  if (state.mode !== 'local') return;
+  if (state.mode === 'cloud') return saveCloudCache();
   try {
     localStorage.setItem(LS_KEY, JSON.stringify(state.data));
   } catch (e) {
     notify('storage_full', 'error');
   }
+}
+
+let cacheTimer = null;
+function writeCloudCache() {
+  if (!state.userId) return;
+  try {
+    localStorage.setItem(CLOUD_CACHE_KEY, JSON.stringify({ userId: state.userId, at: Date.now(), data: state.data }));
+  } catch {
+    // Too big for this browser's storage: the app still works online, it just cannot open offline.
+  }
+}
+function saveCloudCache({ now = false } = {}) {
+  clearTimeout(cacheTimer);
+  if (now) writeCloudCache();
+  else cacheTimer = setTimeout(writeCloudCache, 400);
+}
+function readCloudCache(userId) {
+  try {
+    const c = JSON.parse(localStorage.getItem(CLOUD_CACHE_KEY) || 'null');
+    return c && c.userId === userId && c.data ? c.data : null;
+  } catch {
+    return null;
+  }
+}
+
+// ───── Sending changes (cloud mode) ─────
+async function sendOp(op) {
+  const q = supabase.from(op.table);
+  if (op.kind === 'insert') return q.insert(op.row);
+  if (op.kind === 'update') return q.update(op.patch).eq('id', op.id);
+  return q.delete().eq('id', op.id);
+}
+const memoryStorage = () => {
+  const m = new Map();
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) };
+};
+let outbox = null;
+function getOutbox() {
+  if (!outbox) {
+    let storage;
+    try {
+      storage = localStorage;
+    } catch {
+      storage = memoryStorage();
+    }
+    outbox = createOutbox({
+      storage,
+      send: sendOp,
+      onChange: (n) => state.pending !== n && set({ pending: n }),
+      onDropped: (op, error) => {
+        console.error('Change refused by the server', op, error);
+        notify('sync_failed', 'error');
+      },
+    });
+    set({ pending: outbox.size() });
+  }
+  return outbox;
+}
+// Apply waiting changes on top of freshly loaded data, so the screen keeps showing them.
+function applyPending(data) {
+  const out = { ...data };
+  for (const op of outbox ? outbox.pending() : []) {
+    const rows = out[op.table] || [];
+    if (op.kind === 'insert') out[op.table] = rows.some((r) => r.id === op.row.id) ? rows : [...rows, op.row];
+    else if (op.kind === 'update') out[op.table] = rows.map((r) => (r.id === op.id ? { ...r, ...op.patch } : r));
+    else out[op.table] = rows.filter((r) => r.id !== op.id);
+  }
+  return out;
+}
+// Send what is waiting, then reload so changes others made meanwhile show up too.
+export async function syncNow() {
+  if (!remote()) return;
+  const left = await getOutbox().flush();
+  if (left === 0) await refresh();
 }
 
 // Snapshot of the data taken just before the current burst of changes, so a delete can be undone
@@ -111,8 +190,8 @@ async function restore(snapshot) {
       const current = new Map((now[name] || []).map((r) => [r.id, r]));
       const missing = snapshot[name].filter((r) => !current.has(r.id));
       const changed = snapshot[name].filter((r) => current.has(r.id) && current.get(r.id) !== r);
-      if (missing.length) await supabase.from(name).insert(missing);
-      for (const r of changed) await supabase.from(name).update(r).eq('id', r.id);
+      for (const r of missing) await getOutbox().write({ kind: 'insert', table: name, id: r.id, row: r });
+      for (const r of changed) await getOutbox().write({ kind: 'update', table: name, id: r.id, patch: r });
     }
   }
   // Keep anything created after the snapshot; bring back what was removed or edited.
@@ -145,11 +224,45 @@ export async function initStore(lang) {
   started = true;
   if (!supabase) return useLocal(lang);
   await restoreCloudSession();
+  if (typeof addEventListener === 'function') {
+    addEventListener('online', () => {
+      set({ online: true });
+      syncNow();
+    });
+    addEventListener('offline', () => set({ online: false }));
+    // The app is being closed or put in the background: write the copy now rather than in a moment.
+    addEventListener('pagehide', () => state.mode === 'cloud' && saveCloudCache({ now: true }));
+    // Some phones never fire "online" after a long sleep; try again every half minute while something waits.
+    setInterval(() => state.pending && state.online && syncNow(), 30000);
+  }
+  await getOutbox().flush();
+  const loaded = await loadCloud();
+  if (!loaded) {
+    const cached = readCloudCache(state.userId);
+    if (cached) {
+      // No connection, but this browser has the data from last time: keep working, send changes later.
+      set({ data: applyPending({ ...emptyData(), ...cached }), loading: false, mode: 'cloud', online: false });
+      notify('offline_cached', 'info');
+      subscribeRealtime();
+      return;
+    }
+  }
+  if (loaded === null) {
+    useLocal(lang);
+    return;
+  }
+  subscribeRealtime();
+}
 
+// Load every table. Returns true when loaded, null when the cloud could not be reached at all.
+async function loadCloud({ quiet = false } = {}) {
   const results = await Promise.all(
     COLLECTIONS.map(async (name) => {
       try {
-        const { data, error } = await supabase.from(name).select('*');
+        let query = supabase.from(name).select('*');
+        // No signal: answer at once from this browser's copy instead of waiting through the client's retries.
+        if (!navigator.onLine && typeof query.retry === 'function') query = query.retry(false);
+        const { data, error } = await query;
         return { name, data, error };
       } catch (error) {
         return { name, data: null, error };
@@ -158,20 +271,30 @@ export async function initStore(lang) {
   );
   const failed = results.filter((r) => r.error);
   if (failed.length === COLLECTIONS.length) {
+    if (quiet) return false;
+    if (failed.every((f) => isNetworkError(f.error)) && readCloudCache(state.userId)) return false;
     // Cloud is unreachable or not set up at all — keep the app usable.
     console.error('Supabase unavailable, falling back to local mode', failed[0].error);
-    useLocal(lang);
     set({ cloudErrors: failed.map((f) => f.name) });
     notify('cloud_unavailable', 'error');
-    return;
+    return null;
   }
   const data = emptyData();
   results.forEach((r) => {
     if (r.data) data[r.name] = r.data;
+    else if (state.data[r.name]?.length) data[r.name] = state.data[r.name];
   });
-  set({ data, loading: false, cloudErrors: failed.map((f) => f.name) });
-  if (failed.length) notify('cloud_missing_tables', 'error');
+  set({ data: applyPending(data), loading: false, online: true, cloudErrors: failed.map((f) => f.name) });
+  saveCloudCache();
+  if (failed.length && !quiet) notify('cloud_missing_tables', 'error');
+  return true;
+}
+const refresh = () => loadCloud({ quiet: true });
 
+let realtimeOn = false;
+function subscribeRealtime() {
+  if (realtimeOn) return;
+  realtimeOn = true;
   supabase
     .channel('site-manager')
     .on('postgres_changes', { event: '*', schema: 'public' }, (p) => {
@@ -192,14 +315,7 @@ export async function initStore(lang) {
 const remote = () => state.mode === 'cloud' && supabase;
 
 // Load every table again (after sign-in, the database shows what this person may see).
-async function reloadCloud() {
-  const results = await Promise.all(COLLECTIONS.map(async (name) => ({ name, ...(await supabase.from(name).select('*')) })));
-  const data = emptyData();
-  results.forEach((r) => {
-    if (r.data) data[r.name] = r.data;
-  });
-  set({ data });
-}
+const reloadCloud = () => loadCloud({ quiet: true });
 
 // ───── History ─────
 // Who changed what. Kept for the records people ask about later; chats, clock-ins and the like are not logged.
@@ -232,7 +348,7 @@ function logActivity(action, name, row, prev, patch) {
     });
     const entry = { ...last, at: new Date().toISOString(), changes: merged.filter((m) => !same(m.from, m.to)) };
     setRows('activity', (rows) => (entry.changes.length ? rows.map((r) => (r.id === last.id ? entry : r)) : rows.filter((r) => r.id !== last.id)));
-    if (remote()) (entry.changes.length ? supabase.from('activity').update({ at: entry.at, changes: entry.changes }).eq('id', last.id) : supabase.from('activity').delete().eq('id', last.id)).then(() => {});
+    if (remote()) getOutbox().write(entry.changes.length ? { kind: 'update', table: 'activity', id: last.id, patch: { at: entry.at, changes: entry.changes } } : { kind: 'delete', table: 'activity', id: last.id });
     return;
   }
   const entry = {
@@ -249,7 +365,7 @@ function logActivity(action, name, row, prev, patch) {
     changes,
   };
   setRows('activity', (rows) => [...rows, entry].slice(-MAX_ACTIVITY));
-  if (remote()) supabase.from('activity').insert(entry).then(() => {});
+  if (remote()) getOutbox().write({ kind: 'insert', table: 'activity', id: entry.id, row: entry });
 }
 
 export async function addRow(name, row) {
@@ -257,7 +373,7 @@ export async function addRow(name, row) {
   if (SCOPED.includes(name) && !full.project_id) full.project_id = state.projectId;
   setRows(name, (rows) => [...rows, full]);
   if (remote()) {
-    const { error } = await supabase.from(name).insert(full);
+    const { error } = await getOutbox().write({ kind: 'insert', table: name, id: full.id, row: full });
     if (error) {
       console.error(error);
       setRows(name, (rows) => rows.filter((r) => r.id !== full.id));
@@ -275,7 +391,7 @@ export async function updateRow(name, id, patch) {
   setRows(name, (rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   logActivity('update', name, prev, prev, patch);
   if (remote()) {
-    const { error } = await supabase.from(name).update(patch).eq('id', id);
+    const { error } = await getOutbox().write({ kind: 'update', table: name, id, patch });
     if (error) {
       console.error(error);
       setRows(name, (rows) => rows.map((r) => (r.id === id ? prev : r)));
@@ -291,7 +407,7 @@ export async function removeRow(name, id, { silent = false } = {}) {
   logActivity('delete', name, prev);
   if (!bulk && !silent) offerUndo();
   if (remote()) {
-    const { error } = await supabase.from(name).delete().eq('id', id);
+    const { error } = await getOutbox().write({ kind: 'delete', table: name, id });
     if (error) {
       console.error(error);
       setRows(name, (rows) => [...rows, prev]);
@@ -338,8 +454,9 @@ function setSession(userId) {
 
 async function restoreCloudSession() {
   try {
-    const { data } = await supabase.auth.getSession();
-    if (!data?.session) set({ userId: null });
+    const { data, error } = await supabase.auth.getSession();
+    // Offline with an old token: stay signed in on this device; the token is renewed once back online.
+    if (!data?.session && !(error && isNetworkError(error))) set({ userId: null });
   } catch {
     set({ userId: null });
   }
@@ -372,8 +489,14 @@ export function loginAs(userId) {
 export function logout() {
   if (remote()) {
     supabase.auth.signOut().catch(() => {});
-    // The next person on this device must not see this person's data.
+    // A shared phone: the next person must not see this person's data or send their unsent changes.
     set({ data: emptyData() });
+    getOutbox().clear();
+    try {
+      localStorage.removeItem(CLOUD_CACHE_KEY);
+    } catch {
+      /* private mode */
+    }
   }
   setSession(null);
 }

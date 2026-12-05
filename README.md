@@ -112,6 +112,14 @@ supabase functions deploy ai
 
 Without it the app still works: receipts are typed in by hand and the analyst page shows computed statistics only.
 
+## Working without a connection (cloud mode)
+
+The app keeps a copy of the last data it loaded in this browser. With no signal it opens from that copy, and
+changes (clock-ins, task progress, issues, anything else) are saved on the device and sent in order once the
+connection is back; a cloud icon in the top bar shows how many are waiting (tap it to send now). If the server
+refuses a change sent later (for example the person lost access meanwhile), a message says so. Signing out
+clears the copy and anything unsent, after a warning. Photos, drawings and voice notes still need a connection.
+
 ## Files
 
 Drawings, recordings and photos are stored in the browser (IndexedDB) in local mode and in the Supabase Storage
