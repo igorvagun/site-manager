@@ -79,6 +79,23 @@ export function fmtDate(iso, lang = 'he', opts = { day: 'numeric', month: 'short
 export const sum = (arr, fn = (x) => x) => arr.reduce((s, x) => s + (Number(fn(x)) || 0), 0);
 export const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
 
+// Monthly pay from the hours worked on each day: up to the standard shift at the normal rate,
+// the next 2 hours at 125%, anything beyond at 150%.
+export function payFromDayHours(dayHours, std, rate) {
+  const regular = sum(dayHours, (h) => Math.min(h, std));
+  const ot125 = sum(dayHours, (h) => Math.min(Math.max(h - std, 0), 2));
+  const ot150 = sum(dayHours, (h) => Math.max(h - std - 2, 0));
+  return { days: dayHours.length, hours: sum(dayHours), regular, overtime: ot125 + ot150, pay: regular * rate + ot125 * rate * 1.25 + ot150 * rate * 1.5 };
+}
+
+// Handover date if work keeps the pace so far: project length ÷ (actual progress ÷ planned progress).
+export function forecastHandover(startDate, endDate, progress, planned) {
+  if (!startDate || !endDate || !(planned > 3) || !(progress > 0) || progress >= 100) return { forecastEnd: null, slipDays: 0 };
+  const total = diffDays(startDate, endDate);
+  const forecastEnd = addDays(startDate, Math.round(total / (progress / planned)));
+  return { forecastEnd, slipDays: diffDays(endDate, forecastEnd) };
+}
+
 export function taskBudget(t) {
   return workingDays(t.start_date, t.end_date) * (Number(t.daily_cost) || 0);
 }

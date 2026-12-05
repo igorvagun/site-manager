@@ -13,6 +13,7 @@ import { Icon, IconButton, Glass, Ring, EntityForm } from '../components/ui';
 import { useMetrics } from './Dashboard';
 import { nav } from '../lib/nav';
 import Notifications from '../components/Notifications';
+import { canSeeMoney } from '../lib/roles';
 import { todayISO, addDays, fmtDate, fmtTime, fmtMoney, fmtHours, hoursBetween, sum, taskBudget, locale, setWorkCalendar } from '../lib/utils';
 
 export function AppIcon({ icon, color, label, onClick, soon, badge, accent, hidden, pressed }) {
@@ -191,7 +192,7 @@ function GettingStarted({ project }) {
 }
 
 // Project desktop: this project's vital signs.
-function ProjectWidgets({ project }) {
+function ProjectWidgets({ project, money }) {
   const { t, lang } = useI18n();
   const m = useMetrics();
   const variance = Math.round(m.progress - m.planned);
@@ -219,10 +220,12 @@ function ProjectWidgets({ project }) {
             {m.onSite}/{m.activeWorkers}
           </b>
         </div>
-        <div>
-          <span>{t('budget_spent')}</span>
-          <b>{fmtMoney(m.spent, m.cur)}</b>
-        </div>
+        {money && (
+          <div>
+            <span>{t('budget_spent')}</span>
+            <b>{fmtMoney(m.spent, m.cur)}</b>
+          </div>
+        )}
         <div>
           <span>{t('open_issues')}</span>
           <b>{m.openIssues.length}</b>
@@ -349,7 +352,7 @@ export default function Desktop({ user, project, projects, apps, controls, onLog
         {!(project && user.role === 'worker') && <Clock />}
         {project && me && <MyDay project={project} user={user} me={me} />}
         {project && isManager && <GettingStarted project={project} />}
-        {project ? user.role !== 'worker' && <ProjectWidgets project={project} /> : <PortfolioWidget projects={live} />}
+        {project ? user.role !== 'worker' && <ProjectWidgets project={project} money={canSeeMoney(user)} /> : <PortfolioWidget projects={live} />}
       </div>
 
       {!project && (

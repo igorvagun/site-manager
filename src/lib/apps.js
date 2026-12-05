@@ -50,7 +50,7 @@ export const PROJECT_APPS = [
   { id: 'photos', group: 'work', icon: 'camera', color: 'peach', view: Photos, roles: ALL },
   { id: 'tasklog', group: 'work', icon: 'chat', color: 'mint', view: TaskJournal, roles: ALL },
   { id: 'timeclock', group: 'people', icon: 'clock', color: 'yellow', view: TimeClock, roles: ALL },
-  { id: 'receipts', group: 'money', icon: 'receipt', color: 'pink', view: Receipts, roles: LEAD },
+  { id: 'receipts', group: 'money', icon: 'receipt', color: 'pink', view: Receipts, roles: ['manager'] },
   { id: 'subs', group: 'money', icon: 'handshake', color: 'plum', view: Subcontracts, roles: ['manager'] },
   { id: 'docs', group: 'control', icon: 'file', color: 'sky', view: Documents, roles: LEAD },
   { id: 'meetings', group: 'control', icon: 'note', color: 'sand', view: Meetings, roles: LEAD },
