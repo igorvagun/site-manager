@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../lib/i18n';
+import { canSeeMoney } from '../lib/roles';
 import { useData, useUser, updateRow, removeRow, notify } from '../lib/store';
 import { clockIn, clockOut, syncAttendance } from '../lib/clock';
 import { Glass, Icon, IconButton, Badge, EntityForm, Empty, PageHead, Stat, Segmented } from '../components/ui';
-import { todayISO, addDays, parseISO, fmtDate, fmtTime, fmtMoney, fmtMoneyFull, fmtHours, hoursBetween, hourlyRate, sum, exportCSV, pad, shiftHours, isRestDay } from '../lib/utils';
+import { todayISO, addDays, parseISO, fmtDate, fmtTime, fmtMoney, fmtMoneyFull, fmtHours, hoursBetween, hourlyRate, sum, exportCSV, pad, shiftHours, isRestDay, payFromDayHours } from '../lib/utils';
 
 const toLocalInput = (ts) => {
   if (!ts) return '';
@@ -17,6 +18,7 @@ export default function TimeClock() {
   const user = useUser();
   const cur = data.project[0]?.currency || '₪';
   const lead = user.role !== 'worker';
+  const money = canSeeMoney(user);
   const me = data.workers.find((w) => w.user_id === user.id);
   const today = todayISO();
   const [now, setNow] = useState(() => new Date());
@@ -47,13 +49,8 @@ export default function TimeClock() {
   const payroll = workers.map((w) => {
     const byDay = {};
     data.shifts.filter((s) => s.worker_id === w.id && s.date.startsWith(month)).forEach((s) => (byDay[s.date] = (byDay[s.date] || 0) + hoursOf(s)));
-    const dayHours = Object.values(byDay);
-    const std = shiftHours(); // the project's standard shift
-    const regular = sum(dayHours, (h) => Math.min(h, std));
-    const ot125 = sum(dayHours, (h) => Math.min(Math.max(h - std, 0), 2));
-    const ot150 = sum(dayHours, (h) => Math.max(h - std - 2, 0));
     const rate = hourlyRate(w);
-    return { w, days: dayHours.length, hours: sum(dayHours), regular, overtime: ot125 + ot150, rate, pay: regular * rate + ot125 * rate * 1.25 + ot150 * rate * 1.5 };
+    return { w, rate, ...payFromDayHours(Object.values(byDay), shiftHours(), rate) };
   });
   const monthLabel = fmtDate(month + '-01', lang, { month: 'long', year: 'numeric' });
 
@@ -77,9 +74,9 @@ export default function TimeClock() {
                 { key: 'role', label: t('position') },
                 ...days.map((d) => ({ label: d, get: (w) => fmtHours(sum(shiftsOf(w.id, d), hoursOf)) })),
                 { label: t('total'), get: (w) => fmtHours(weekHours(w)) },
-                { label: t('hourly_rate'), get: (w) => Math.round(hourlyRate(w)) },
-                { label: t('labor_cost'), get: (w) => Math.round(weekHours(w) * hourlyRate(w)) },
-              ])
+                money && { label: t('hourly_rate'), get: (w) => Math.round(hourlyRate(w)) },
+                money && { label: t('labor_cost'), get: (w) => Math.round(weekHours(w) * hourlyRate(w)) },
+              ].filter(Boolean))
             }
           >
             <Icon name="download" size={16} />
@@ -114,16 +111,18 @@ export default function TimeClock() {
 
       {lead && (
         <>
-          <div className="grid stats three">
+          <div className={`grid stats ${money ? 'three' : ''}`}>
             <Stat icon="users" tone="green" label={t('on_shift_now')} value={`${onNow.length}/${workers.length}`} sub={t('workers')} />
             <Stat icon="clock" tone="blue" label={t('hours_today')} value={fmtHours(todayHours)} sub={t('hours')} />
-            <Stat
-              icon="wallet"
-              tone="purple"
-              label={t('labor_cost_week')}
-              value={fmtMoney(sum(workers, (w) => weekHours(w) * hourlyRate(w)), cur)}
-              sub={`${fmtDate(days[0], lang)} – ${fmtDate(days[6], lang)}`}
-            />
+            {money && (
+              <Stat
+                icon="wallet"
+                tone="purple"
+                label={t('labor_cost_week')}
+                value={fmtMoney(sum(workers, (w) => weekHours(w) * hourlyRate(w)), cur)}
+                sub={`${fmtDate(days[0], lang)} – ${fmtDate(days[6], lang)}`}
+              />
+            )}
           </div>
 
           <Glass className="card">
@@ -182,9 +181,9 @@ export default function TimeClock() {
                       { label: t('days_worked'), get: (r) => r.days },
                       { label: t('regular_hours'), get: (r) => fmtHours(r.regular) },
                       { label: t('overtime_hours'), get: (r) => fmtHours(r.overtime) },
-                      { label: t('hourly_rate'), get: (r) => Math.round(r.rate) },
-                      { label: t('pay_estimate'), get: (r) => Math.round(r.pay) },
-                    ])
+                      money && { label: t('hourly_rate'), get: (r) => Math.round(r.rate) },
+                      money && { label: t('pay_estimate'), get: (r) => Math.round(r.pay) },
+                    ].filter(Boolean))
                   }
                 >
                   <Icon name="download" size={16} />
@@ -213,8 +212,8 @@ export default function TimeClock() {
                     <th className="num">{t('days_worked')}</th>
                     <th className="num">{t('regular_hours')}</th>
                     <th className="num">{t('overtime_hours')}</th>
-                    <th className="num">{t('hourly_rate')}</th>
-                    <th className="num">{t('pay_estimate')}</th>
+                    {money && <th className="num">{t('hourly_rate')}</th>}
+                    {money && <th className="num">{t('pay_estimate')}</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -228,8 +227,8 @@ export default function TimeClock() {
                       <td className="num">{r.days}</td>
                       <td className="num">{fmtHours(r.regular)}</td>
                       <td className="num">{r.overtime > 0 ? fmtHours(r.overtime) : '—'}</td>
-                      <td className="num">{fmtMoney(r.rate, cur)}</td>
-                      <td className="num">{fmtMoneyFull(r.pay, cur)}</td>
+                      {money && <td className="num">{fmtMoney(r.rate, cur)}</td>}
+                      {money && <td className="num">{fmtMoneyFull(r.pay, cur)}</td>}
                     </tr>
                   ))}
                   <tr className="total-row">
@@ -237,8 +236,8 @@ export default function TimeClock() {
                     <td className="num">{sum(payroll, (r) => r.days)}</td>
                     <td className="num">{fmtHours(sum(payroll, (r) => r.regular))}</td>
                     <td className="num">{fmtHours(sum(payroll, (r) => r.overtime))}</td>
-                    <td />
-                    <td className="num">{fmtMoneyFull(sum(payroll, (r) => r.pay), cur)}</td>
+                    {money && <td />}
+                    {money && <td className="num">{fmtMoneyFull(sum(payroll, (r) => r.pay), cur)}</td>}
                   </tr>
                 </tbody>
               </table>
@@ -260,7 +259,7 @@ export default function TimeClock() {
                     </th>
                   ))}
                   <th className="num">{t('total')}</th>
-                  <th className="num">{t('labor_cost')}</th>
+                  {money && <th className="num">{t('labor_cost')}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -268,8 +267,12 @@ export default function TimeClock() {
                   <tr key={w.id}>
                     <td>
                       <b>{w.name}</b>
-                      <br />
-                      <small>{fmtMoney(hourlyRate(w), cur)}/{t('hr')}</small>
+                      {money && (
+                        <>
+                          <br />
+                          <small>{fmtMoney(hourlyRate(w), cur)}/{t('hr')}</small>
+                        </>
+                      )}
                     </td>
                     {days.map((d) => {
                       const list = shiftsOf(w.id, d);
@@ -291,7 +294,7 @@ export default function TimeClock() {
                       );
                     })}
                     <td className="num">{fmtHours(weekHours(w))}</td>
-                    <td className="num">{fmtMoney(weekHours(w) * hourlyRate(w), cur)}</td>
+                    {money && <td className="num">{fmtMoney(weekHours(w) * hourlyRate(w), cur)}</td>}
                   </tr>
                 ))}
               </tbody>

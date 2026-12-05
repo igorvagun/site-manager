@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { routeQuery } from '../lib/nav';
-import { useData, addRow, updateRow, removeRow } from '../lib/store';
+import { useData, useUser, addRow, updateRow, removeRow } from '../lib/store';
+import { canSeeMoney } from '../lib/roles';
 import { useOptions, ATTENDANCE } from '../lib/constants';
 import { Glass, Icon, IconButton, EntityForm, Empty, PageHead, SearchBox, Stat } from '../components/ui';
 import { ChatModal } from '../components/Chat';
@@ -14,6 +15,7 @@ export default function Team() {
   const { t, lang } = useI18n();
   const data = useData();
   const o = useOptions();
+  const money = canSeeMoney(useUser());
   const cur = data.project[0]?.currency || '₪';
   const today = todayISO();
   const [date, setDate] = useState(today);
@@ -59,8 +61,8 @@ export default function Team() {
     { key: 'email', label: t('email'), type: 'email', half: true },
     { key: 'id_number', label: t('id_number'), half: true },
     { key: 'start_date', label: t('employment_start'), type: 'date', half: true },
-    { key: 'hourly_rate', label: t('hourly_rate'), type: 'number', min: 0, half: true },
-    { key: 'daily_rate', label: t('daily_rate'), type: 'number', min: 0, half: true },
+    { key: 'hourly_rate', label: t('hourly_rate'), type: 'number', min: 0, half: true, when: () => money },
+    { key: 'daily_rate', label: t('daily_rate'), type: 'number', min: 0, half: true, when: () => money },
     { key: 'emergency_contact', label: t('emergency_contact'), half: true },
     { key: 'active', label: t('status'), type: 'select', half: true, options: [{ value: 'yes', label: t('active') }, { value: 'no', label: t('inactive') }] },
     { key: 'user_id', label: t('login_account'), type: 'select', options: [{ value: '', label: t('no_login') }, ...data.users.filter((u) => u.role !== 'manager').map((u) => ({ value: u.id, label: `${u.name} · ${u.email}` }))] },
@@ -80,8 +82,8 @@ export default function Team() {
               { key: 'company', label: t('company') },
               { label: t('status'), get: (w) => (rec(w) ? t('att_' + rec(w).status) : '') },
               { label: t('hours'), get: (w) => rec(w)?.hours ?? '' },
-              { key: 'daily_rate', label: t('daily_rate') },
-            ])
+              money && { key: 'daily_rate', label: t('daily_rate') },
+            ].filter(Boolean))
           }
         >
           <Icon name="download" size={16} />
@@ -97,10 +99,10 @@ export default function Team() {
         </button>
       </PageHead>
 
-      <div className="grid stats four">
+      <div className={`grid stats ${money ? 'four' : 'three'}`}>
         <Stat icon="users" tone="green" label={t('present')} value={`${present.length}/${data.workers.filter((w) => w.active !== false).length}`} sub={fmtDate(date, lang, { weekday: 'long' })} />
         <Stat icon="clock" tone="blue" label={t('hours_logged')} value={hours} sub={t('hours')} />
-        <Stat icon="wallet" tone="purple" label={t('labor_cost_day')} value={fmtMoney(dayCost, cur)} sub={t('by_daily_rate')} />
+        {money && <Stat icon="wallet" tone="purple" label={t('labor_cost_day')} value={fmtMoney(dayCost, cur)} sub={t('by_daily_rate')} />}
         <Stat icon="alert" tone="orange" label={t('absent_sick')} value={dayAtt.filter((a) => a.status === 'absent' || a.status === 'sick').length} sub={t('workers')} />
       </div>
 
@@ -136,7 +138,7 @@ export default function Team() {
                   <IconButton icon="edit" label={t('edit')} onClick={() => setEditing({ ...blankWorker, ...w, start_date: w.start_date || '', user_id: w.user_id || '', active: w.active === false ? 'no' : 'yes' })} />
                 </header>
                 <div className="worker-meta">
-                  <span>{fmtMoney(w.hourly_rate || 0, cur)}/{t('hr')} · {fmtMoney(w.daily_rate, cur)}/{t('day')}</span>
+                  {money && <span>{fmtMoney(w.hourly_rate || 0, cur)}/{t('hr')} · {fmtMoney(w.daily_rate, cur)}/{t('day')}</span>}
                   {w.phone && <a href={`tel:${w.phone}`} dir="ltr">{w.phone}</a>}
                   <div className="week-dots" title={t('last_7_days')}>
                     {last7.map((d) => {
@@ -182,11 +184,11 @@ export default function Team() {
             { key: 'role', labelKey: 'position', aliases: ['role', 'תפקיד', 'должность'] },
             { key: 'company', labelKey: 'company' },
             { key: 'phone', labelKey: 'phone', aliases: ['tel', 'mobile'] },
-            { key: 'hourly_rate', labelKey: 'hourly_rate', aliases: ['rate', 'hourly'], parse: parseNumber },
-            { key: 'daily_rate', labelKey: 'daily_rate', aliases: ['daily'], parse: parseNumber },
+            money && { key: 'hourly_rate', labelKey: 'hourly_rate', aliases: ['rate', 'hourly'], parse: parseNumber },
+            money && { key: 'daily_rate', labelKey: 'daily_rate', aliases: ['daily'], parse: parseNumber },
             { key: 'id_number', labelKey: 'id_number', aliases: ['id'] },
             { key: 'email', labelKey: 'email' },
-          ]}
+          ].filter(Boolean)}
           onClose={() => setImporting(false)}
           onImport={async (rows) => {
             // Skip people already on this project (same name), fill rates from the position when missing.

@@ -54,9 +54,10 @@ Hebrew (RTL), English and Russian; desktop and phone; installable and usable off
 | | Manager | Foreman | Worker |
 | --- | --- | --- | --- |
 | Create projects, accounts, positions | yes | no | no |
-| Budget, subcontractors, to-do, AI analyst, project settings | yes | no | no |
-| Team, materials, equipment, receipts, contacts, documents, meetings, quality, dashboard | yes | yes | no |
-| Edit the schedule, see costs and pay rates | yes | yes | no |
+| Budget, subcontractors, receipts, to-do, AI analyst, project settings | yes | no | no |
+| See money: costs, pay rates, payroll, labour cost, rental prices, spend | yes | no | no |
+| Team, materials, equipment, contacts, documents, meetings, quality, dashboard | yes | yes | no |
+| Edit the schedule | yes | yes | no |
 | Write the daily log, keep safety records, edit or delete any issue | yes | yes | no |
 | Own tasks, time clock, drawings, calendar; raise issues, report hazards, read the daily log | yes | yes | yes |
 
@@ -73,6 +74,17 @@ Local mode is a single-browser demo: its sign-in and role limits are not real se
 
 `npm run build` produces the production build, which registers a service worker so the app can be installed
 and opened offline.
+
+## Tests
+
+```bash
+npm test          # calculations: payroll, lost days, forecast, subcontracts, roles
+npm run test:e2e  # every screen in Russian and Hebrew, desktop and phone: accessibility (axe, WCAG 2 AA),
+                  # text direction, no sideways scrolling; and that only the manager sees money
+```
+
+The end-to-end tests build the app and run it in local mode. The first time, run `npx playwright install chromium`
+(or set `CHROME_PATH` to an installed Chrome). GitHub Actions runs both on every pull request.
 
 ## Cloud sync (optional, not yet tested against a live project)
 

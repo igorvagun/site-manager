@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { routeQuery } from '../lib/nav';
-import { useData, addRow, updateRow, removeRow } from '../lib/store';
+import { useUser, useData, addRow, updateRow, removeRow } from '../lib/store';
+import { canSeeMoney } from '../lib/roles';
 import { Glass, Icon, IconButton, Badge, EntityForm, Empty, PageHead, SearchBox, Stat, Segmented } from '../components/ui';
 import { todayISO, addDays, diffDays, fmtDate, fmtMoney, sum, exportCSV } from '../lib/utils';
 
@@ -22,6 +23,7 @@ export const equipmentAlerts = (list, today = todayISO()) => ({
 export default function Equipment() {
   const { t, lang } = useI18n();
   const data = useData();
+  const money = canSeeMoney(useUser());
   const cur = data.project[0]?.currency || '₪';
   const today = todayISO();
   const [q, setQ] = useState(routeQuery);
@@ -41,7 +43,7 @@ export default function Equipment() {
     { key: 'kind', label: t('ownership'), type: 'select', half: true, options: ['rented', 'owned'].map((k) => ({ value: k, label: t('eq_' + k) })) },
     { key: 'status', label: t('status'), type: 'select', half: true, options: Object.keys(EQUIP_STATUS).map((k) => ({ value: k, label: t('eqs_' + k) })) },
     { key: 'supplier', label: t('vendor'), half: true, when: (f) => f.kind === 'rented' },
-    { key: 'daily_rate', label: `${t('rent_per_day')} (${cur})`, type: 'number', min: 0, half: true, when: (f) => f.kind === 'rented' },
+    { key: 'daily_rate', label: `${t('rent_per_day')} (${cur})`, type: 'number', min: 0, half: true, when: (f) => money && f.kind === 'rented' },
     { key: 'start_date', label: t('on_site_from'), type: 'date', half: true },
     { key: 'return_date', label: t('return_by'), type: 'date', half: true, when: (f) => f.kind === 'rented' },
     { key: 'inspection_date', label: t('next_inspection'), type: 'date', half: true },
@@ -60,12 +62,12 @@ export default function Equipment() {
               { label: t('ownership'), get: (e) => t('eq_' + e.kind) },
               { label: t('status'), get: (e) => t('eqs_' + e.status) },
               { key: 'supplier', label: t('vendor') },
-              { key: 'daily_rate', label: t('rent_per_day') },
+              money && { key: 'daily_rate', label: t('rent_per_day') },
               { key: 'start_date', label: t('on_site_from') },
               { key: 'return_date', label: t('return_by') },
-              { label: t('rent_to_date'), get: (e) => rentalCost(e, today).cost },
+              money && { label: t('rent_to_date'), get: (e) => rentalCost(e, today).cost },
               { key: 'inspection_date', label: t('next_inspection') },
-            ])
+            ].filter(Boolean))
           }
         >
           <Icon name="download" size={16} />
@@ -77,9 +79,9 @@ export default function Equipment() {
         </button>
       </PageHead>
 
-      <div className="grid stats four">
+      <div className={`grid stats ${money ? 'four' : ''}`}>
         <Stat icon="truck" tone="blue" label={t('eq_on_site')} value={active.length} sub={`${active.filter((e) => e.kind === 'rented').length} ${t('eq_rented_word')}`} />
-        <Stat icon="wallet" tone="purple" label={t('rent_per_day')} value={fmtMoney(perDay, cur)} sub={`${fmtMoney(sum(all, (e) => rentalCost(e, today).cost), cur)} ${t('rent_to_date').toLowerCase()}`} />
+        {money && <Stat icon="wallet" tone="purple" label={t('rent_per_day')} value={fmtMoney(perDay, cur)} sub={`${fmtMoney(sum(all, (e) => rentalCost(e, today).cost), cur)} ${t('rent_to_date').toLowerCase()}`} />}
         <Stat icon="clock" tone={overdue.length ? 'red' : 'green'} label={t('eq_overdue')} value={overdue.length} sub={t('eq_overdue_sub')} />
         <Stat icon="shield" tone={inspect.length ? 'orange' : 'green'} label={t('eq_inspections')} value={inspect.length} sub={t('next_7_days')} />
       </div>
@@ -118,7 +120,7 @@ export default function Equipment() {
                   <Badge tone={EQUIP_STATUS[e.status] || 'neutral'}>{t('eqs_' + e.status)}</Badge>
                   <Badge tone={e.kind === 'rented' ? 'purple' : 'blue'}>{t('eq_' + e.kind)}</Badge>
                 </div>
-                {e.kind === 'rented' && (
+                {money && e.kind === 'rented' && (
                   <div className="job-facts">
                     <div>
                       <span>{t('rent_per_day')}</span>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { routeQuery } from '../lib/nav';
+import { canSeeMoney } from '../lib/roles';
 import { useData, useUser, addRow, updateRow, removeRow, notify } from '../lib/store';
 import { putFile, deleteFile } from '../lib/files';
 import { useOptions, TASK_STATUS } from '../lib/constants';
@@ -108,8 +109,8 @@ function TaskDetail({ task, canEdit, onClose, onEdit }) {
             )}
           </div>
 
-          {/* Pay rates are for managers and foremen only. */}
-          {canEdit && (
+          {/* Pay rates and labour cost are for managers only. */}
+          {canSeeMoney(user) && (
           <section>
             <h4>
               {t('labor_cost')} <small title={t('labor_cost_hint')}>ⓘ</small>
@@ -317,7 +318,7 @@ export default function TaskJournal() {
                     <span>{t('labor_hours')}</span>
                     <b>{fmtHours(labor.hours)}</b>
                   </div>
-                  {canEdit && (
+                  {canSeeMoney(user) && (
                     <div>
                       <span>{t('labor_cost')}</span>
                       <b>{fmtMoney(labor.cost, cur)}</b>

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { useData, useUser } from '../lib/store';
+import { canSeeMoney } from '../lib/roles';
 import ProjectReport from './ProjectReport';
 import { useOptions, CATEGORIES, WEATHER } from '../lib/constants';
 import { Card, Glass, Ring, Stat, Meter, Icon, Badge, Empty, PageHead } from '../components/ui';
@@ -16,6 +17,7 @@ import {
   plannedProgress,
   parseISO,
   clamp,
+  forecastHandover,
 } from '../lib/utils';
 
 // Key numbers of one project. `data` holds that project's rows only (see useData).
@@ -54,13 +56,7 @@ export function computeMetrics(data) {
     const lateTasks = tasks.filter((t) => t.status === 'delayed' || (t.status !== 'done' && t.end_date && t.end_date < today));
     const daysLeft = project.end_date ? diffDays(today, project.end_date) : null;
     // If work keeps going at the pace so far, when does it finish? (duration ÷ progress-vs-plan ratio)
-    let forecastEnd = null;
-    let slipDays = 0;
-    if (project.start_date && project.end_date && planned > 3 && progress > 0 && progress < 100) {
-      const total = diffDays(project.start_date, project.end_date);
-      forecastEnd = addDays(project.start_date, Math.round(total / (progress / planned)));
-      slipDays = diffDays(project.end_date, forecastEnd);
-    }
+    const { forecastEnd, slipDays } = forecastHandover(project.start_date, project.end_date, progress, planned);
 
     return {
       today, project, cur, progress, planned, budget, spent, forecast, approvedCO, onSite, activeWorkers,
@@ -199,6 +195,7 @@ export default function Dashboard({ go }) {
   const o = useOptions();
   const m = useMetrics();
   const user = useUser();
+  const money = canSeeMoney(user);
   const [reporting, setReporting] = useState(false);
   const { today, cur, project } = m;
 
@@ -238,7 +235,7 @@ export default function Dashboard({ go }) {
     { key: 'since_messages', icon: 'chat', tone: 'purple', to: 'tasklog', value: data.messages.filter((x) => !x.deleted && after(x.created_at)).length },
     { key: 'since_expenses', icon: 'wallet', tone: 'purple', to: 'budget', value: fmtMoney(sum(data.expenses.filter((x) => x.date >= addDays(today, -1)), (x) => x.amount), cur), zero: !data.expenses.some((x) => x.date >= addDays(today, -1)) },
     { key: 'since_hours', icon: 'clock', tone: 'blue', to: 'timeclock', value: Math.round(sum(yShifts, (s) => (new Date(s.clock_out) - new Date(s.clock_in)) / 3600000)), zero: !yShifts.length },
-  ].filter((s) => (s.zero === undefined ? s.value > 0 : !s.zero));
+  ].filter((s) => (s.zero === undefined ? s.value > 0 : !s.zero) && (money || s.key !== 'since_expenses'));
 
   const week = addDays(today, 7);
   const upcoming = [
@@ -309,6 +306,7 @@ export default function Dashboard({ go }) {
 
         <div className="grid stats">
           <Stat icon="users" tone="blue" label={t('on_site_today')} value={`${m.onSite}/${m.activeWorkers}`} sub={t('workers')} />
+          {money && (
           <Stat
             icon="wallet"
             tone={budgetPct > 100 ? 'red' : 'purple'}
@@ -316,6 +314,7 @@ export default function Dashboard({ go }) {
             value={fmtMoney(m.spent, cur)}
             sub={`${Math.round(budgetPct)}% ${t('of')} ${fmtMoney(m.budget, cur)}`}
           />
+          )}
           <Stat
             icon="check"
             tone="orange"
@@ -344,6 +343,7 @@ export default function Dashboard({ go }) {
       </Card>
 
       <div className="grid dash-main">
+        {money && (
         <Card
           title={t('spend_over_time')}
           className="span-2"
@@ -351,6 +351,7 @@ export default function Dashboard({ go }) {
         >
           <SpendChart expenses={data.expenses} budget={m.budget} project={project} cur={cur} />
         </Card>
+        )}
 
         <Card title={`${t('alerts')} · ${alerts.length}`}>
           {alerts.length ? (
@@ -369,6 +370,7 @@ export default function Dashboard({ go }) {
           )}
         </Card>
 
+{money && (
         <Card title={t('budget_by_category')} action={<button className="link" onClick={() => go('budget')}>{t('view_all')}</button>}>
           <div className="cat-rows">
             {byCat.map((r) => {
@@ -385,6 +387,7 @@ export default function Dashboard({ go }) {
             })}
           </div>
         </Card>
+        )}
 
         <Card title={t('in_progress')} action={<button className="link" onClick={() => go('schedule')}>{t('view_all')}</button>}>
           {activeTasks.length ? (

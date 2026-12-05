@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { routeQuery } from '../lib/nav';
+import { canSeeMoney } from '../lib/roles';
 import { useData, useUser, addRow, updateRow, removeRow, notify } from '../lib/store';
 import { useOptions, TASK_STATUS } from '../lib/constants';
 import { TEMPLATES } from '../lib/templates';
@@ -55,13 +56,14 @@ export function useTaskFields() {
   const { t } = useI18n();
   const o = useOptions();
   const { workers, tasks } = useData();
+  const money = canSeeMoney(useUser());
   return [
     { key: 'name', label: t('task_name'), required: true, placeholder: t('task_name_ph') },
     { key: 'floor', label: t('floor'), type: 'select', options: o.floors, half: true },
     { key: 'status', label: t('status'), type: 'select', options: o.taskStatus, half: true },
     { key: 'start_date', label: t('start'), type: 'date', required: true, half: true },
     { key: 'end_date', label: t('end'), type: 'date', required: true, half: true },
-    { key: 'daily_cost', label: t('daily_cost'), type: 'number', min: 0, half: true },
+    { key: 'daily_cost', label: t('daily_cost'), type: 'number', min: 0, half: true, when: () => money },
     { key: 'progress', label: t('progress'), type: 'range', half: true },
     { key: 'depends_on', label: t('follows_task'), type: 'select', options: [{ value: '', label: t('no_dependency') }, ...[...tasks].sort((a, b) => (a.position || 0) - (b.position || 0)).map((x) => ({ value: x.id, label: x.name }))] },
     { key: 'workers', label: t('assigned_workers'), type: 'chips', options: workers.filter((w) => w.active !== false).map((w) => ({ value: w.name, label: w.name })) },
@@ -165,6 +167,7 @@ export default function Schedule() {
   // Workers can read the schedule; planning and money are for managers and foremen.
   const user = useUser();
   const canEdit = user.role !== 'worker';
+  const money = canSeeMoney(user);
   const [savingTpl, setSavingTpl] = useState(false);
   const [importing, setImporting] = useState(false);
   const [delaying, setDelaying] = useState(false);
@@ -212,7 +215,7 @@ export default function Schedule() {
 
   return (
     <>
-      <PageHead title={t('nav_schedule')} subtitle={`${visible.length} ${t('tasks_shown')}${canEdit ? ` · ${fmtMoney(visible.reduce((s, x) => s + taskBudget(x), 0), cur)}` : ''}`}>
+      <PageHead title={t('nav_schedule')} subtitle={`${visible.length} ${t('tasks_shown')}${money ? ` · ${fmtMoney(visible.reduce((s, x) => s + taskBudget(x), 0), cur)}` : ''}`}>
         {canEdit && (
           <>
         <button
@@ -225,10 +228,10 @@ export default function Schedule() {
               { key: 'progress', label: t('progress') },
               { key: 'start_date', label: t('start') },
               { key: 'end_date', label: t('end') },
-              { key: 'daily_cost', label: t('daily_cost') },
+              money && { key: 'daily_cost', label: t('daily_cost') },
               { key: 'workers', label: t('assigned_workers') },
               { key: 'notes', label: t('notes') },
-            ])
+            ].filter(Boolean))
           }
         >
           <Icon name="download" size={16} />
@@ -318,7 +321,7 @@ export default function Schedule() {
                       {fmtDate(x.start_date, lang)} – {fmtDate(x.end_date, lang)}
                     </span>
                     <span>{days} {t('work_days')}</span>
-                    {canEdit && <span>{fmtMoney(x.daily_cost, cur)}/{t('day')} · {fmtMoney(taskBudget(x), cur)}</span>}
+                    {money && <span>{fmtMoney(x.daily_cost, cur)}/{t('day')} · {fmtMoney(taskBudget(x), cur)}</span>}
                     {(late || behind) && <Badge tone="red">{late ? t('past_due') : t('behind')}</Badge>}
                   </div>
                   {dep && (
@@ -376,9 +379,9 @@ export default function Schedule() {
             { key: 'name', labelKey: 'task_name', aliases: ['task', 'name', 'משימה', 'задача', 'название'], required: true },
             { key: 'start_date', labelKey: 'start', aliases: ['start date', 'from'], required: true, parse: parseDate },
             { key: 'end_date', labelKey: 'end', aliases: ['end date', 'finish', 'to'], required: true, parse: parseDate },
-            { key: 'daily_cost', labelKey: 'daily_cost', aliases: ['cost'], parse: parseNumber },
+            money && { key: 'daily_cost', labelKey: 'daily_cost', aliases: ['cost'], parse: parseNumber },
             { key: 'notes', labelKey: 'notes' },
-          ]}
+          ].filter(Boolean)}
           onClose={() => setImporting(false)}
           onImport={async (rows) => {
             let pos = Math.max(0, ...all.map((x) => x.position || 0));

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { routeQuery } from '../lib/nav';
+import { canSeeMoney } from '../lib/roles';
 import { useData, useUser, addRow, updateRow, removeRow } from '../lib/store';
 import { useOptions, WEATHER } from '../lib/constants';
 import { Glass, Icon, IconButton, EntityForm, Empty, PageHead, SearchBox, Modal } from '../components/ui';
@@ -8,6 +9,7 @@ import { todayISO, fmtDate, fmtTime, fmtHours, fmtMoneyFull, hoursBetween, sum, 
 
 // One-page report for a day, assembled from the log entry and what the other apps recorded that day.
 function DayReport({ log, onClose }) {
+  const money = canSeeMoney(useUser());
   const { t, lang } = useI18n();
   const data = useData();
   const project = data.project[0] || {};
@@ -109,7 +111,7 @@ function DayReport({ log, onClose }) {
             </ul>
           </section>
         )}
-        {expenses.length > 0 && (
+        {money && expenses.length > 0 && (
           <section>
             <h4>
               {t('report_expenses')} · {fmtMoneyFull(sum(expenses, (e) => e.amount), cur)}
