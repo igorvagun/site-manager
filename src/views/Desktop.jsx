@@ -236,7 +236,7 @@ function ProjectWidgets({ project, money }) {
 }
 
 export default function Desktop({ user, project, projects, apps, controls, onLogout }) {
-  const { t } = useI18n();
+  const { t, tn } = useI18n();
   const [creating, setCreating] = useState(false);
   const [showArchive, setShowArchive] = useState(false);
   const [arranging, setArranging] = useState(false);
@@ -312,7 +312,7 @@ export default function Desktop({ user, project, projects, apps, controls, onLog
               <span className="brand-mark small">
                 <Icon name="hardhat" size={15} />
               </span>
-              Site Manager
+              <span className="brand-name">Site Manager</span>
             </span>
           )}
         </div>
@@ -342,7 +342,7 @@ export default function Desktop({ user, project, projects, apps, controls, onLog
               {greeting}, {user.name.split(' ')[0]}
             </h1>
             <p>
-              {t('role_' + user.role)} · {live.length} {t('projects_word')}
+              {t('role_' + user.role)} · {live.length} {tn('projects_word', live.length)}
             </p>
           </>
         )}

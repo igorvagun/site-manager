@@ -336,6 +336,7 @@ Object.assign(D, {
   my_projects: ['הפרויקטים שלי', 'My projects'],
   no_projects: ['אין פרויקטים עדיין', 'No projects yet'],
   projects_word: ['פרויקטים', 'projects'],
+  projects_word_one: ['פרויקט', 'project'],
   good_morning: ['בוקר טוב', 'Good morning'],
   good_afternoon: ['צהריים טובים', 'Good afternoon'],
   good_evening: ['ערב טוב', 'Good evening'],
@@ -1085,6 +1086,19 @@ Object.assign(D, {
 // A key's label in every language — used to recognise column headers in imported files.
 export const labelsOf = (key) => [...(D[key] || []), RU[key]].filter(Boolean);
 export const LANGS = ['he', 'en', 'ru'];
+
+// Plural form of a counted word: Russian has one / few / many (1 проект, 2 проекта, 5 проектов),
+// Hebrew and English have one / many. Falls back to the plain key when a form is missing.
+export function pluralKey(lang, n, key) {
+  const a = Math.abs(n) % 100;
+  const b = a % 10;
+  if (lang === 'ru') {
+    if (b === 1 && a !== 11) return key + '_one';
+    if (b >= 2 && b <= 4 && (a < 12 || a > 14)) return key + '_few';
+    return key;
+  }
+  return Math.abs(n) === 1 ? key + '_one' : key;
+}
 export const LANG_NAMES = { he: 'עברית', en: 'English', ru: 'Русский' };
 const Ctx = createContext(null);
 
@@ -1112,7 +1126,15 @@ export function I18nProvider({ children }) {
     }
   }, []);
   const t = useCallback((key) => (lang === 'ru' && RU[key] ? RU[key] : D[key] ? D[key][lang === 'he' ? 0 : 1] : key), [lang]);
-  const value = useMemo(() => ({ t, lang, setLang }), [t, lang, setLang]);
+  const tn = useCallback(
+    (key, n) => {
+      const k = pluralKey(lang, n, key);
+      const v = t(k);
+      return v === k ? t(key) : v;
+    },
+    [t, lang]
+  );
+  const value = useMemo(() => ({ t, tn, lang, setLang }), [t, tn, lang, setLang]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

@@ -310,6 +310,8 @@ export const RU = {
   my_projects: 'Мои проекты',
   no_projects: 'Проектов пока нет',
   projects_word: 'проектов',
+  projects_word_one: 'проект',
+  projects_word_few: 'проекта',
   good_morning: 'Доброе утро',
   good_afternoon: 'Добрый день',
   good_evening: 'Добрый вечер',

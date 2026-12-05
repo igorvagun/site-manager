@@ -6,7 +6,7 @@ import { fmtMoney } from '../lib/utils';
 
 // Account-wide job titles with a default hourly rate, used when adding workers to any project.
 export default function Positions() {
-  const { t } = useI18n();
+  const { t, tn } = useI18n();
   const { data } = useStore();
   const [editing, setEditing] = useState(null);
   const list = [...data.positions].sort((a, b) => a.name.localeCompare(b.name));
@@ -50,7 +50,7 @@ export default function Positions() {
                 </header>
                 <footer>
                   <span>
-                    {h.length} {t('workers')} · {projects} {t('projects_word')}
+                    {h.length} {t('workers')} · {projects} {tn('projects_word', projects)}
                   </span>
                 </footer>
                 {h.length > 0 && (

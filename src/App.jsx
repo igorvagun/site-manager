@@ -130,6 +130,9 @@ export default function App() {
       {user && <IconButton icon="search" label={`${t('search_everything')} (Ctrl+K)`} onClick={() => setSearching(true)} />}
       <label className="pill lang-pick">
         <Icon name="globe" size={16} />
+        <span className="lang-code" aria-hidden="true">
+          {lang.toUpperCase()}
+        </span>
         <select value={lang} onChange={(e) => setLang(e.target.value)} aria-label={t('language')}>
           {LANGS.map((l) => (
             <option key={l} value={l}>
