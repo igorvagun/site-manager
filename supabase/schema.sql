@@ -1,11 +1,18 @@
 -- Site Manager — Supabase schema.
--- Safe to re-run. After running, open the app → Settings → "Load demo data" to seed sample content.
--- Sign-in uses Supabase Auth (email + password); create an Auth user for each row in `users`.
+-- Safe to re-run. After running, sign in as a manager → Settings → "Load demo data" to seed sample content.
+-- Sign-in uses Supabase Auth (email + password); create an Auth user for each row in `users` (same email).
 --
--- SECURITY NOTE: the policies below give the public anon key full read/write access,
--- matching the original single-table setup. Anyone with the app URL can change data,
--- including private to-do lists, chats and stored files.
--- Before real use, enable Supabase Auth and replace them with `TO authenticated` policies.
+-- ACCESS (row level security, at the end of this file):
+--   * Nothing is open to the anon key: every table needs a signed-in user whose email is in `users`.
+--   * A manager sees and changes everything.
+--   * Foremen and workers see only the projects they are on (a `workers` row with their user_id).
+--   * Money tables (expenses, budget_lines, change_orders, statements, subcontracts) are manager-only.
+--   * History (activity) is read by managers only; to-do lists are private to their owner.
+--   * Workers can write only what they do on site: clock in/out, attendance, task start/finish, issues,
+--     hazard reports, messages. Everything else on a project is written by managers and foremen.
+-- KNOWN GAP: rate and cost COLUMNS inside shared tables (workers.hourly_rate/daily_rate, positions.hourly_rate,
+-- tasks.daily_cost, equipment.daily_rate) are still readable by foremen and workers on the same project through
+-- the API; the app hides them on screen. Closing this needs those columns moved to manager-only tables.
 
 CREATE TABLE IF NOT EXISTS tasks (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -423,8 +430,6 @@ CREATE TABLE IF NOT EXISTS meetings (
 
 -- File storage for drawings, voice and video notes, chat attachments and receipt photos.
 INSERT INTO storage.buckets (id, name, public) VALUES ('files', 'files', FALSE) ON CONFLICT (id) DO NOTHING;
-DROP POLICY IF EXISTS "site-manager files" ON storage.objects;
-CREATE POLICY "site-manager files" ON storage.objects FOR ALL USING (bucket_id = 'files') WITH CHECK (bucket_id = 'files');
 
 -- Every project-scoped table points at its project; deleting a project removes its rows.
 DO $$
@@ -439,21 +444,101 @@ BEGIN
   END LOOP;
 END $$;
 
--- Row level security + realtime for every table.
+-- Who is asking. SECURITY DEFINER so the checks can read `users` and `workers` whatever their own policies say.
+CREATE OR REPLACE FUNCTION public.sm_me() RETURNS UUID
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT id FROM users WHERE lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')) LIMIT 1
+$$;
+CREATE OR REPLACE FUNCTION public.sm_role() RETURNS TEXT
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT role FROM users WHERE id = public.sm_me()
+$$;
+CREATE OR REPLACE FUNCTION public.sm_is_manager() RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT coalesce(public.sm_role() = 'manager', FALSE)
+$$;
+CREATE OR REPLACE FUNCTION public.sm_is_lead() RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT coalesce(public.sm_role() IN ('manager', 'foreman'), FALSE)
+$$;
+-- On the project: managers are on every project, others where a crew row links to their account.
+CREATE OR REPLACE FUNCTION public.sm_on_project(pid UUID) RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT public.sm_is_manager()
+      OR (pid IS NOT NULL AND public.sm_me() IS NOT NULL
+          AND EXISTS (SELECT 1 FROM workers w WHERE w.project_id = pid AND w.user_id = public.sm_me()))
+$$;
+REVOKE ALL ON FUNCTION public.sm_me(), public.sm_role(), public.sm_is_manager(), public.sm_is_lead(), public.sm_on_project(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sm_me(), public.sm_role(), public.sm_is_manager(), public.sm_is_lead(), public.sm_on_project(UUID) TO authenticated;
+
+-- Row level security + realtime for every table. Old policies are dropped first, so re-running is safe.
 DO $$
-DECLARE t TEXT;
+DECLARE
+  t TEXT;
+  p RECORD;
+  money TEXT[] := ARRAY['expenses','budget_lines','change_orders','statements','subcontracts'];
+  -- Project tables that workers also write to (what they do on site).
+  crew_writes TEXT[] := ARRAY['tasks','attendance','issues','safety','messages','shifts'];
+  -- Project tables written by managers and foremen only.
+  lead_writes TEXT[] := ARRAY['workers','logs','materials','drawings','contacts','equipment','absences','requests',
+                              'inspections','documents','delays','meetings'];
 BEGIN
   FOREACH t IN ARRAY ARRAY['projects','users','positions','templates','checklists','tasks','workers','attendance','logs','expenses',
                            'budget_lines','change_orders','issues','safety','materials',
                            'drawings','messages','shifts','todos','contacts','equipment','absences','activity','requests','inspections','statements','subcontracts','documents','delays','meetings']
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS "Allow all operations for anon" ON %I', t);
-    EXECUTE format('CREATE POLICY "Allow all operations for anon" ON %I FOR ALL USING (TRUE) WITH CHECK (TRUE)', t);
+    FOR p IN SELECT policyname FROM pg_policies WHERE schemaname = 'public' AND tablename = t LOOP
+      EXECUTE format('DROP POLICY %I ON %I', p.policyname, t);
+    END LOOP;
+    EXECUTE format('REVOKE ALL ON %I FROM anon', t);
     IF NOT EXISTS (
       SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND tablename = t
     ) AND EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
       EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE %I', t);
     END IF;
   END LOOP;
+
+  -- Account-wide lists: any signed-in person reads them; managers (templates, checklists: foremen too) change them.
+  CREATE POLICY sm_read ON users FOR SELECT TO authenticated USING (public.sm_me() IS NOT NULL);
+  CREATE POLICY sm_write ON users FOR ALL TO authenticated USING (public.sm_is_manager()) WITH CHECK (public.sm_is_manager());
+  CREATE POLICY sm_read ON positions FOR SELECT TO authenticated USING (public.sm_me() IS NOT NULL);
+  CREATE POLICY sm_write ON positions FOR ALL TO authenticated USING (public.sm_is_manager()) WITH CHECK (public.sm_is_manager());
+  FOREACH t IN ARRAY ARRAY['templates','checklists'] LOOP
+    EXECUTE format('CREATE POLICY sm_read ON %I FOR SELECT TO authenticated USING (public.sm_me() IS NOT NULL)', t);
+    EXECUTE format('CREATE POLICY sm_write ON %I FOR ALL TO authenticated USING (public.sm_is_lead()) WITH CHECK (public.sm_is_lead())', t);
+  END LOOP;
+
+  -- Projects: seen by the people on them, changed by managers.
+  CREATE POLICY sm_read ON projects FOR SELECT TO authenticated USING (public.sm_on_project(id));
+  CREATE POLICY sm_write ON projects FOR ALL TO authenticated USING (public.sm_is_manager()) WITH CHECK (public.sm_is_manager());
+
+  -- Money: managers only.
+  FOREACH t IN ARRAY money LOOP
+    EXECUTE format('CREATE POLICY sm_manager ON %I FOR ALL TO authenticated USING (public.sm_is_manager()) WITH CHECK (public.sm_is_manager())', t);
+  END LOOP;
+
+  FOREACH t IN ARRAY crew_writes LOOP
+    EXECUTE format('CREATE POLICY sm_crew ON %I FOR ALL TO authenticated USING (public.sm_on_project(project_id)) WITH CHECK (public.sm_on_project(project_id))', t);
+  END LOOP;
+
+  FOREACH t IN ARRAY lead_writes LOOP
+    EXECUTE format('CREATE POLICY sm_read ON %I FOR SELECT TO authenticated USING (public.sm_on_project(project_id))', t);
+    EXECUTE format('CREATE POLICY sm_lead ON %I FOR ALL TO authenticated USING (public.sm_is_lead() AND public.sm_on_project(project_id)) WITH CHECK (public.sm_is_lead() AND public.sm_on_project(project_id))', t);
+  END LOOP;
+
+  -- Private to-do lists.
+  CREATE POLICY sm_own ON todos FOR ALL TO authenticated USING (user_id = public.sm_me()) WITH CHECK (user_id = public.sm_me());
+
+  -- History: everyone's changes are recorded; only managers read it. A person may fix up their own last entry (undo).
+  CREATE POLICY sm_insert ON activity FOR INSERT TO authenticated WITH CHECK (public.sm_on_project(project_id) AND user_id = public.sm_me());
+  CREATE POLICY sm_manager ON activity FOR ALL TO authenticated USING (public.sm_is_manager()) WITH CHECK (public.sm_is_manager());
+  CREATE POLICY sm_own_read ON activity FOR SELECT TO authenticated USING (user_id = public.sm_me());
+  CREATE POLICY sm_own_update ON activity FOR UPDATE TO authenticated USING (user_id = public.sm_me()) WITH CHECK (user_id = public.sm_me());
+  CREATE POLICY sm_own_delete ON activity FOR DELETE TO authenticated USING (user_id = public.sm_me());
 END $$;
+
+-- Files (drawings, voice and video notes, photos, receipts): signed-in people with a profile only.
+DROP POLICY IF EXISTS "site-manager files" ON storage.objects;
+CREATE POLICY "site-manager files" ON storage.objects FOR ALL TO authenticated
+  USING (bucket_id = 'files' AND public.sm_me() IS NOT NULL) WITH CHECK (bucket_id = 'files' AND public.sm_me() IS NOT NULL);

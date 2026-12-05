@@ -191,6 +191,16 @@ export async function initStore(lang) {
 
 const remote = () => state.mode === 'cloud' && supabase;
 
+// Load every table again (after sign-in, the database shows what this person may see).
+async function reloadCloud() {
+  const results = await Promise.all(COLLECTIONS.map(async (name) => ({ name, ...(await supabase.from(name).select('*')) })));
+  const data = emptyData();
+  results.forEach((r) => {
+    if (r.data) data[r.name] = r.data;
+  });
+  set({ data });
+}
+
 // ───── History ─────
 // Who changed what. Kept for the records people ask about later; chats, clock-ins and the like are not logged.
 const TRACKED = ['delays', 'meetings', 'subcontracts', 'documents', 'requests', 'inspections', 'statements', 'tasks', 'issues', 'expenses', 'budget_lines', 'change_orders', 'workers', 'equipment', 'materials', 'safety', 'drawings', 'contacts', 'logs'];
@@ -339,10 +349,14 @@ async function restoreCloudSession() {
 export const DEMO_PASSWORD = 'demo';
 
 export async function login(email, password) {
-  const user = state.data.users.find((u) => (u.email || '').toLowerCase() === String(email).trim().toLowerCase());
+  const byEmail = () => state.data.users.find((u) => (u.email || '').toLowerCase() === String(email).trim().toLowerCase());
+  let user = byEmail();
   if (remote()) {
     const { error } = await supabase.auth.signInWithPassword({ email: String(email).trim(), password });
     if (error) return 'login_bad';
+    // The database shows nothing before sign-in, so load this person's data now.
+    await reloadCloud();
+    user = byEmail();
     if (!user) return 'login_no_profile';
   } else if (!user || password !== DEMO_PASSWORD) {
     return 'login_bad';
@@ -356,7 +370,11 @@ export function loginAs(userId) {
 }
 
 export function logout() {
-  if (remote()) supabase.auth.signOut().catch(() => {});
+  if (remote()) {
+    supabase.auth.signOut().catch(() => {});
+    // The next person on this device must not see this person's data.
+    set({ data: emptyData() });
+  }
   setSession(null);
 }
 
